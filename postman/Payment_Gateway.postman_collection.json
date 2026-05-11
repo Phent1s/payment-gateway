@@ -1,0 +1,870 @@
+{
+  "info": {
+    "name": "Payment Gateway — Coursework",
+    "description": "API collection for local payment gateway testing.\n\nPrerequisites:\n  docker compose up -d\n  ./mvnw spring-boot:run\n\nProtected endpoints require: X-Api-Key: {{apiKey}}\nPublic endpoints: /api/v1/banks, /api/v1/payment-methods, /api/v1/callback, /actuator/health\n\nKey paymentMethodCode values:\n  privatbank_card  — CARD, AUTO callback\n  monobank_card    — CARD, AUTO callback\n  oschadbank_card  — CARD, AUTO callback\n  ukrsibbank_card  — CARD, AUTO callback\n  bank_transfer    — BANK_TRANSFER, AUTO callback\n  manual_test      — CARD, MANUAL (approve/decline on Provider Page)\n  mock_scenario    — CARD, instant MockPaymentCase result",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl",  "value": "http://localhost:8080", "type": "string" },
+    { "key": "apiKey",   "value": "test-api-key-12345",    "type": "string" },
+    { "key": "merchant", "value": "MERCHANT_001",           "type": "string" },
+    { "key": "lastTxId", "value": "",                       "type": "string" }
+  ],
+  "item": [
+    {
+      "name": "Health",
+      "item": [
+        {
+          "name": "Health Check",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/actuator/health",
+            "description": "No auth required. Returns DB and Redis status."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('App UP', () => pm.expect(pm.response.json().status).to.eql('UP'));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Reference Data",
+      "item": [
+        {
+          "name": "Get Banks",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/banks",
+            "description": "Public. Returns all Ukrainian banks seeded in DB.\nUse returned 'code' values as bankCode in deposit/withdrawal requests."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Array returned', () => pm.expect(pm.response.json()).to.be.an('array'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get Payment Methods",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/payment-methods",
+            "description": "Public. Returns all active PaymentMethodConfigurations.\nEach entry has: code, displayName, paymentMethodType (CARD/BANK_TRANSFER),\ncallbackMode (AUTO/MANUAL/MOCK_CASE), minAmount, maxAmount, supportedBankCode."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Array returned', () => pm.expect(pm.response.json()).to.be.an('array'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get Mock Cases",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/payment-methods/mock-cases",
+            "description": "Public. Returns available MockPaymentCase values for mock_scenario method.\nUse the 'name' field as testCase in deposit/withdrawal request body."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Contains SUCCESS', () => {",
+                  "  const names = pm.response.json().map(c => c.name);",
+                  "  pm.expect(names).to.include('SUCCESS');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Deposits",
+      "item": [
+        {
+          "name": "Deposit — PrivatBank Card (AUTO)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Api-Key",    "value": "{{apiKey}}" }
+            ],
+            "url": "{{baseUrl}}/api/v1/deposits",
+            "body": {
+              "mode": "raw",
+              "options": { "raw": { "language": "json" } },
+              "raw": "{\n  \"merchantId\": \"{{merchant}}\",\n  \"externalId\": \"order_{{$randomInt}}\",\n  \"amount\": 1500.00,\n  \"currency\": \"UAH\",\n  \"paymentMethodCode\": \"privatbank_card\",\n  \"cardNumber\": \"4111111111111111\",\n  \"cardExpiry\": \"12/27\",\n  \"cardCvv\": \"123\",\n  \"cardholderName\": \"IVAN PETRENKO\",\n  \"bankCode\": \"privatbank\"\n}"
+            },
+            "description": "AUTO mode — mock provider sends SUCCESS/FAILED callback within 2-8 seconds.\nTransaction starts as PROCESSING, then resolves automatically."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "var json = pm.response.json();",
+                  "pm.collectionVariables.set('lastTxId', json.id);",
+                  "pm.test('Status 202', () => pm.response.to.have.status(202));",
+                  "pm.test('PROCESSING', () => pm.expect(json.status).to.eql('PROCESSING'));",
+                  "pm.test('Card masked', () => pm.expect(json.cardMask).to.match(/\\*{4} \\*{4} \\*{4} \\d{4}/));",
+                  "pm.test('paymentMethodCode set', () => pm.expect(json.paymentMethodCode).to.eql('privatbank_card'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Deposit — Monobank Card (AUTO)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Api-Key",    "value": "{{apiKey}}" }
+            ],
+            "url": "{{baseUrl}}/api/v1/deposits",
+            "body": {
+              "mode": "raw",
+              "options": { "raw": { "language": "json" } },
+              "raw": "{\n  \"merchantId\": \"{{merchant}}\",\n  \"externalId\": \"mono_{{$randomInt}}\",\n  \"amount\": 2500.00,\n  \"currency\": \"UAH\",\n  \"paymentMethodCode\": \"monobank_card\",\n  \"cardNumber\": \"5555555555554444\",\n  \"cardExpiry\": \"09/26\",\n  \"cardCvv\": \"321\",\n  \"cardholderName\": \"OKSANA KOVALENKO\",\n  \"bankCode\": \"monobank\"\n}"
+            },
+            "description": "AUTO mode via Monobank card. Resolves automatically."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "var json = pm.response.json();",
+                  "pm.collectionVariables.set('lastTxId', json.id);",
+                  "pm.test('Status 202', () => pm.response.to.have.status(202));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Deposit — Oschadbank Card + Merchant Callback",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Api-Key",    "value": "{{apiKey}}" }
+            ],
+            "url": "{{baseUrl}}/api/v1/deposits",
+            "body": {
+              "mode": "raw",
+              "options": { "raw": { "language": "json" } },
+              "raw": "{\n  \"merchantId\": \"{{merchant}}\",\n  \"externalId\": \"cb_order_{{$randomInt}}\",\n  \"amount\": 3200.00,\n  \"currency\": \"UAH\",\n  \"paymentMethodCode\": \"oschadbank_card\",\n  \"cardNumber\": \"4111111111111111\",\n  \"cardExpiry\": \"06/28\",\n  \"cardCvv\": \"456\",\n  \"cardholderName\": \"MYKOLA BONDARENKO\",\n  \"bankCode\": \"oschadbank\",\n  \"merchantCallbackUrl\": \"https://webhook.site/your-unique-id\"\n}"
+            },
+            "description": "After final status, gateway POSTs result to merchantCallbackUrl.\nReplace webhook.site URL with your own listener."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "var json = pm.response.json();",
+                  "pm.collectionVariables.set('lastTxId', json.id);",
+                  "pm.test('Status 202', () => pm.response.to.have.status(202));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Deposit — Bank Transfer (AUTO)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Api-Key",    "value": "{{apiKey}}" }
+            ],
+            "url": "{{baseUrl}}/api/v1/deposits",
+            "body": {
+              "mode": "raw",
+              "options": { "raw": { "language": "json" } },
+              "raw": "{\n  \"merchantId\": \"{{merchant}}\",\n  \"externalId\": \"bank_{{$randomInt}}\",\n  \"amount\": 10000.00,\n  \"currency\": \"UAH\",\n  \"paymentMethodCode\": \"bank_transfer\",\n  \"cardholderName\": \"ANDRIY SHEVCHENKO\"\n}"
+            },
+            "description": "BANK_TRANSFER type — no card fields needed. Resolves automatically."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "var json = pm.response.json();",
+                  "pm.collectionVariables.set('lastTxId', json.id);",
+                  "pm.test('Status 202', () => pm.response.to.have.status(202));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Deposit — Manual Test (MANUAL)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Api-Key",    "value": "{{apiKey}}" }
+            ],
+            "url": "{{baseUrl}}/api/v1/deposits",
+            "body": {
+              "mode": "raw",
+              "options": { "raw": { "language": "json" } },
+              "raw": "{\n  \"merchantId\": \"{{merchant}}\",\n  \"externalId\": \"manual_{{$randomInt}}\",\n  \"amount\": 500.00,\n  \"currency\": \"UAH\",\n  \"paymentMethodCode\": \"manual_test\",\n  \"cardNumber\": \"4111111111111111\",\n  \"cardExpiry\": \"12/27\",\n  \"cardCvv\": \"123\",\n  \"cardholderName\": \"TEST USER\"\n}"
+            },
+            "description": "MANUAL mode — no callback is sent automatically.\nTransaction stays PROCESSING until manually approved/declined via Provider Simulator endpoints.\nSee: POST /api/v1/provider/transactions/{id}/approve or /decline"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "var json = pm.response.json();",
+                  "pm.collectionVariables.set('lastTxId', json.id);",
+                  "pm.test('Status 202', () => pm.response.to.have.status(202));",
+                  "pm.test('PROCESSING', () => pm.expect(json.status).to.eql('PROCESSING'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Deposit — Mock: SUCCESS",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Api-Key",    "value": "{{apiKey}}" }
+            ],
+            "url": "{{baseUrl}}/api/v1/deposits",
+            "body": {
+              "mode": "raw",
+              "options": { "raw": { "language": "json" } },
+              "raw": "{\n  \"merchantId\": \"{{merchant}}\",\n  \"externalId\": \"mock_ok_{{$randomInt}}\",\n  \"amount\": 250.00,\n  \"currency\": \"UAH\",\n  \"paymentMethodCode\": \"mock_scenario\",\n  \"cardNumber\": \"4111111111111111\",\n  \"cardExpiry\": \"12/27\",\n  \"cardCvv\": \"123\",\n  \"cardholderName\": \"TEST USER\",\n  \"testCase\": \"SUCCESS\"\n}"
+            },
+            "description": "MOCK_CASE mode — instant result. testCase=SUCCESS → transaction moves to SUCCESS immediately."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "var json = pm.response.json();",
+                  "pm.collectionVariables.set('lastTxId', json.id);",
+                  "pm.test('Status 202', () => pm.response.to.have.status(202));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Deposit — Mock: INSUFFICIENT_FUNDS",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Api-Key",    "value": "{{apiKey}}" }
+            ],
+            "url": "{{baseUrl}}/api/v1/deposits",
+            "body": {
+              "mode": "raw",
+              "options": { "raw": { "language": "json" } },
+              "raw": "{\n  \"merchantId\": \"{{merchant}}\",\n  \"externalId\": \"mock_nsf_{{$randomInt}}\",\n  \"amount\": 250.00,\n  \"currency\": \"UAH\",\n  \"paymentMethodCode\": \"mock_scenario\",\n  \"cardNumber\": \"4111111111111111\",\n  \"cardExpiry\": \"12/27\",\n  \"cardCvv\": \"123\",\n  \"cardholderName\": \"TEST USER\",\n  \"testCase\": \"INSUFFICIENT_FUNDS\"\n}"
+            },
+            "description": "Instant FAILED result with errorCode=INSUFFICIENT_FUNDS."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "var json = pm.response.json();",
+                  "pm.collectionVariables.set('lastTxId', json.id);",
+                  "pm.test('Status 202', () => pm.response.to.have.status(202));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Deposit — Mock: CARD_BLOCKED",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Api-Key",    "value": "{{apiKey}}" }
+            ],
+            "url": "{{baseUrl}}/api/v1/deposits",
+            "body": {
+              "mode": "raw",
+              "options": { "raw": { "language": "json" } },
+              "raw": "{\n  \"merchantId\": \"{{merchant}}\",\n  \"externalId\": \"mock_blk_{{$randomInt}}\",\n  \"amount\": 250.00,\n  \"currency\": \"UAH\",\n  \"paymentMethodCode\": \"mock_scenario\",\n  \"cardNumber\": \"4111111111111111\",\n  \"cardExpiry\": \"12/27\",\n  \"cardCvv\": \"123\",\n  \"cardholderName\": \"TEST USER\",\n  \"testCase\": \"CARD_BLOCKED\"\n}"
+            },
+            "description": "Instant FAILED result with errorCode=CARD_BLOCKED."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "var json = pm.response.json();",
+                  "pm.collectionVariables.set('lastTxId', json.id);",
+                  "pm.test('Status 202', () => pm.response.to.have.status(202));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Deposit — Mock: PROCESSING_TIMEOUT",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Api-Key",    "value": "{{apiKey}}" }
+            ],
+            "url": "{{baseUrl}}/api/v1/deposits",
+            "body": {
+              "mode": "raw",
+              "options": { "raw": { "language": "json" } },
+              "raw": "{\n  \"merchantId\": \"{{merchant}}\",\n  \"externalId\": \"mock_timeout_{{$randomInt}}\",\n  \"amount\": 250.00,\n  \"currency\": \"UAH\",\n  \"paymentMethodCode\": \"mock_scenario\",\n  \"cardNumber\": \"4111111111111111\",\n  \"cardExpiry\": \"12/27\",\n  \"cardCvv\": \"123\",\n  \"cardholderName\": \"TEST USER\",\n  \"testCase\": \"PROCESSING_TIMEOUT\"\n}"
+            },
+            "description": "No callback is ever sent — transaction stays PROCESSING.\nReconciliationService closes it as FAILED (RECONCILIATION_TIMEOUT) after ~3 minutes.\nDemonstrates the scheduled reconciliation job."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "var json = pm.response.json();",
+                  "pm.collectionVariables.set('lastTxId', json.id);",
+                  "pm.test('Status 202', () => pm.response.to.have.status(202));",
+                  "pm.test('Starts PROCESSING', () => pm.expect(json.status).to.eql('PROCESSING'));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Withdrawals",
+      "item": [
+        {
+          "name": "Withdrawal — PrivatBank Card (AUTO)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Api-Key",    "value": "{{apiKey}}" }
+            ],
+            "url": "{{baseUrl}}/api/v1/withdrawals",
+            "body": {
+              "mode": "raw",
+              "options": { "raw": { "language": "json" } },
+              "raw": "{\n  \"merchantId\": \"{{merchant}}\",\n  \"externalId\": \"wd_{{$randomInt}}\",\n  \"amount\": 750.00,\n  \"currency\": \"UAH\",\n  \"paymentMethodCode\": \"privatbank_card\",\n  \"cardNumber\": \"4111111111111111\",\n  \"cardholderName\": \"IVAN PETRENKO\",\n  \"bankCode\": \"privatbank\"\n}"
+            },
+            "description": "AUTO mode — resolves automatically via mock provider callback."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "var json = pm.response.json();",
+                  "pm.collectionVariables.set('lastTxId', json.id);",
+                  "pm.test('Status 202', () => pm.response.to.have.status(202));",
+                  "pm.test('PROCESSING', () => pm.expect(json.status).to.eql('PROCESSING'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Withdrawal — Bank Transfer (AUTO)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Api-Key",    "value": "{{apiKey}}" }
+            ],
+            "url": "{{baseUrl}}/api/v1/withdrawals",
+            "body": {
+              "mode": "raw",
+              "options": { "raw": { "language": "json" } },
+              "raw": "{\n  \"merchantId\": \"{{merchant}}\",\n  \"externalId\": \"wd_bank_{{$randomInt}}\",\n  \"amount\": 25000.00,\n  \"currency\": \"UAH\",\n  \"paymentMethodCode\": \"bank_transfer\",\n  \"cardholderName\": \"ANDRIY SHEVCHENKO\"\n}"
+            },
+            "description": "Bank transfer withdrawal. Resolves automatically."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "var json = pm.response.json();",
+                  "pm.collectionVariables.set('lastTxId', json.id);",
+                  "pm.test('Status 202', () => pm.response.to.have.status(202));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Withdrawal — Manual Test (MANUAL)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Api-Key",    "value": "{{apiKey}}" }
+            ],
+            "url": "{{baseUrl}}/api/v1/withdrawals",
+            "body": {
+              "mode": "raw",
+              "options": { "raw": { "language": "json" } },
+              "raw": "{\n  \"merchantId\": \"{{merchant}}\",\n  \"externalId\": \"wd_manual_{{$randomInt}}\",\n  \"amount\": 300.00,\n  \"currency\": \"UAH\",\n  \"paymentMethodCode\": \"manual_test\",\n  \"cardNumber\": \"4111111111111111\",\n  \"cardholderName\": \"TEST USER\"\n}"
+            },
+            "description": "MANUAL mode — stays PROCESSING. Use Provider Simulator to approve/decline."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "var json = pm.response.json();",
+                  "pm.collectionVariables.set('lastTxId', json.id);",
+                  "pm.test('Status 202', () => pm.response.to.have.status(202));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Withdrawal — Mock: SUCCESS",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Api-Key",    "value": "{{apiKey}}" }
+            ],
+            "url": "{{baseUrl}}/api/v1/withdrawals",
+            "body": {
+              "mode": "raw",
+              "options": { "raw": { "language": "json" } },
+              "raw": "{\n  \"merchantId\": \"{{merchant}}\",\n  \"externalId\": \"wd_mock_ok_{{$randomInt}}\",\n  \"amount\": 100.00,\n  \"currency\": \"UAH\",\n  \"paymentMethodCode\": \"mock_scenario\",\n  \"cardNumber\": \"4111111111111111\",\n  \"cardholderName\": \"TEST USER\",\n  \"testCase\": \"SUCCESS\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "var json = pm.response.json();",
+                  "pm.collectionVariables.set('lastTxId', json.id);",
+                  "pm.test('Status 202', () => pm.response.to.have.status(202));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Withdrawal — Mock: DECLINED_BY_BANK",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Api-Key",    "value": "{{apiKey}}" }
+            ],
+            "url": "{{baseUrl}}/api/v1/withdrawals",
+            "body": {
+              "mode": "raw",
+              "options": { "raw": { "language": "json" } },
+              "raw": "{\n  \"merchantId\": \"{{merchant}}\",\n  \"externalId\": \"wd_mock_dcl_{{$randomInt}}\",\n  \"amount\": 100.00,\n  \"currency\": \"UAH\",\n  \"paymentMethodCode\": \"mock_scenario\",\n  \"cardNumber\": \"4111111111111111\",\n  \"cardholderName\": \"TEST USER\",\n  \"testCase\": \"DECLINED_BY_BANK\"\n}"
+            },
+            "description": "Instant FAILED result with errorCode=DECLINED_BY_BANK."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "var json = pm.response.json();",
+                  "pm.collectionVariables.set('lastTxId', json.id);",
+                  "pm.test('Status 202', () => pm.response.to.have.status(202));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Transactions",
+      "item": [
+        {
+          "name": "Get Transaction by ID",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "X-Api-Key", "value": "{{apiKey}}" }],
+            "url": "{{baseUrl}}/api/v1/transactions/{{lastTxId}}",
+            "description": "lastTxId is automatically saved from any deposit/withdrawal test script."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Has id field', () => pm.expect(pm.response.json()).to.have.property('id'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List All Transactions",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "X-Api-Key", "value": "{{apiKey}}" }],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/transactions?merchantId={{merchant}}&page=0&size=20",
+              "query": [
+                { "key": "merchantId", "value": "{{merchant}}" },
+                { "key": "page",       "value": "0" },
+                { "key": "size",       "value": "20" }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Page response', () => pm.expect(pm.response.json()).to.have.property('content'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Filter by Status — SUCCESS",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "X-Api-Key", "value": "{{apiKey}}" }],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/transactions?merchantId={{merchant}}&status=SUCCESS",
+              "query": [
+                { "key": "merchantId", "value": "{{merchant}}" },
+                { "key": "status",     "value": "SUCCESS" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Filter by Status — FAILED",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "X-Api-Key", "value": "{{apiKey}}" }],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/transactions?merchantId={{merchant}}&status=FAILED",
+              "query": [
+                { "key": "merchantId", "value": "{{merchant}}" },
+                { "key": "status",     "value": "FAILED" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Filter by Status — PROCESSING",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "X-Api-Key", "value": "{{apiKey}}" }],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/transactions?merchantId={{merchant}}&status=PROCESSING",
+              "query": [
+                { "key": "merchantId", "value": "{{merchant}}" },
+                { "key": "status",     "value": "PROCESSING" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Filter by Type — DEPOSIT",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "X-Api-Key", "value": "{{apiKey}}" }],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/transactions?merchantId={{merchant}}&type=DEPOSIT",
+              "query": [
+                { "key": "merchantId", "value": "{{merchant}}" },
+                { "key": "type",       "value": "DEPOSIT" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Filter by Type — WITHDRAWAL",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "X-Api-Key", "value": "{{apiKey}}" }],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/transactions?merchantId={{merchant}}&type=WITHDRAWAL",
+              "query": [
+                { "key": "merchantId", "value": "{{merchant}}" },
+                { "key": "type",       "value": "WITHDRAWAL" }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Provider Simulator",
+      "item": [
+        {
+          "name": "List All Transactions (Provider View)",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "X-Api-Key", "value": "{{apiKey}}" }],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/provider/transactions?page=0&size=20",
+              "query": [
+                { "key": "page", "value": "0" },
+                { "key": "size", "value": "20" }
+              ]
+            },
+            "description": "Provider view of all transactions, sorted by createdAt DESC."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Page response', () => pm.expect(pm.response.json()).to.have.property('content'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List PROCESSING Transactions",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "X-Api-Key", "value": "{{apiKey}}" }],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/provider/transactions?status=PROCESSING",
+              "query": [
+                { "key": "status", "value": "PROCESSING" }
+              ]
+            },
+            "description": "Returns transactions still in PROCESSING — includes both AUTO (in-flight) and MANUAL (awaiting decision)."
+          }
+        },
+        {
+          "name": "Approve MANUAL Transaction",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "X-Api-Key", "value": "{{apiKey}}" }],
+            "url": "{{baseUrl}}/api/v1/provider/transactions/{{lastTxId}}/approve",
+            "description": "Only valid for transactions created with paymentMethodCode=manual_test.\nSends a SUCCESS callback, moving transaction to SUCCESS.\nReturns 400 if transaction is not MANUAL mode or not in PROCESSING status."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Decline MANUAL Transaction",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Api-Key",    "value": "{{apiKey}}" }
+            ],
+            "url": "{{baseUrl}}/api/v1/provider/transactions/{{lastTxId}}/decline",
+            "body": {
+              "mode": "raw",
+              "options": { "raw": { "language": "json" } },
+              "raw": "{\n  \"errorCode\": \"INSUFFICIENT_FUNDS\"\n}"
+            },
+            "description": "Sends a FAILED callback with the specified errorCode.\nValid errorCode values: INSUFFICIENT_FUNDS, CARD_BLOCKED, LIMIT_EXCEEDED, DECLINED_BY_BANK, INVALID_CARD"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Audit & Debug",
+      "item": [
+        {
+          "name": "Get Audit Log (Redis)",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "X-Api-Key", "value": "{{apiKey}}" }],
+            "url": "{{baseUrl}}/api/v1/mock/audit/{{lastTxId}}",
+            "description": "Returns all audit events for a transaction stored in Redis (key: audit:transaction:{uuid}).\nEvent types: CREATED, STATUS_CHANGED, CALLBACK_RECEIVED, MERCHANT_NOTIFIED, RECONCILED.\nEach entry includes operation_type (DEPOSIT_INIT, DEPOSIT_CALLBACK, etc.)."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Array returned', () => pm.expect(pm.response.json()).to.be.an('array'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get Pending AUTO",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "X-Api-Key", "value": "{{apiKey}}" }],
+            "url": "{{baseUrl}}/api/v1/mock/pending/auto",
+            "description": "Returns transactions currently held in mock provider's in-memory AUTO queue\n(between the PROCESSING state and the async callback being sent)."
+          }
+        },
+        {
+          "name": "Get Pending MANUAL",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "X-Api-Key", "value": "{{apiKey}}" }],
+            "url": "{{baseUrl}}/api/v1/mock/pending/manual",
+            "description": "Returns transactions held in mock provider's MANUAL queue waiting for Provider Page action."
+          }
+        },
+        {
+          "name": "Manual Callback — SUCCESS",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/api/v1/callback",
+            "body": {
+              "mode": "raw",
+              "options": { "raw": { "language": "json" } },
+              "raw": "{\n  \"gatewayTransactionId\": \"{{lastTxId}}\",\n  \"providerTransactionId\": \"prov_manual_001\",\n  \"status\": \"SUCCESS\",\n  \"amount\": 250.00,\n  \"currency\": \"UAH\"\n}"
+            },
+            "description": "Public endpoint — no API key needed. Called by mock provider after processing.\nCan be used to manually send a callback for a PROCESSING transaction."
+          }
+        },
+        {
+          "name": "Manual Callback — FAILED",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/api/v1/callback",
+            "body": {
+              "mode": "raw",
+              "options": { "raw": { "language": "json" } },
+              "raw": "{\n  \"gatewayTransactionId\": \"{{lastTxId}}\",\n  \"providerTransactionId\": \"prov_manual_001\",\n  \"status\": \"FAILED\",\n  \"amount\": 250.00,\n  \"currency\": \"UAH\",\n  \"errorCode\": \"CARD_BLOCKED\",\n  \"errorMessage\": \"Card is blocked\"\n}"
+            },
+            "description": "Public endpoint. Sends a FAILED callback with error details."
+          }
+        },
+        {
+          "name": "Error — Validation (missing fields)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Api-Key",    "value": "{{apiKey}}" }
+            ],
+            "url": "{{baseUrl}}/api/v1/deposits",
+            "body": {
+              "mode": "raw",
+              "options": { "raw": { "language": "json" } },
+              "raw": "{\n  \"amount\": 100.00\n}"
+            },
+            "description": "Demonstrates HTTP 400 with validation error messages when required fields are missing."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status 400', () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Error — Unauthorized (no API key)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/transactions?merchantId={{merchant}}",
+            "description": "Demonstrates HTTP 401 when X-Api-Key header is absent."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status 401', () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Error — Duplicate External ID",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Api-Key",    "value": "{{apiKey}}" }
+            ],
+            "url": "{{baseUrl}}/api/v1/deposits",
+            "body": {
+              "mode": "raw",
+              "options": { "raw": { "language": "json" } },
+              "raw": "{\n  \"merchantId\": \"{{merchant}}\",\n  \"externalId\": \"duplicate_fixed_id\",\n  \"amount\": 100.00,\n  \"currency\": \"UAH\",\n  \"paymentMethodCode\": \"mock_scenario\",\n  \"cardNumber\": \"4111111111111111\",\n  \"cardExpiry\": \"12/27\",\n  \"cardCvv\": \"123\",\n  \"cardholderName\": \"TEST USER\",\n  \"testCase\": \"SUCCESS\"\n}"
+            },
+            "description": "Send twice — second request returns 400 (idempotency guard: externalId+merchantId must be unique)."
+          }
+        }
+      ]
+    }
+  ]
+}

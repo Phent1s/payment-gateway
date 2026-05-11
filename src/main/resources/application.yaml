@@ -1,0 +1,59 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: payment-gateway
+
+  datasource:
+    url: jdbc:postgresql://localhost:5432/payment_gateway
+    username: pguser
+    password: pgpassword
+    driver-class-name: org.postgresql.Driver
+    hikari:
+      maximum-pool-size: 10
+
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    show-sql: false
+    open-in-view: false
+
+  liquibase:
+    change-log: classpath:db/changelog/db.changelog-master.xml
+
+  data:
+    redis:
+      host: localhost
+      port: 6379
+      timeout: 2000ms
+
+  jackson:
+    default-property-inclusion: non_null
+    serialization:
+      write-dates-as-timestamps: false
+
+gateway:
+  api-key: test-api-key-12345
+  callback-base-url: http://localhost:8080
+  mock:
+    success-rate: 80
+    min-delay-seconds: 2
+    max-delay-seconds: 8
+  reconciliation:
+    timeout-minutes: 3          # mark PROCESSING as FAILED after 3 min (demo-friendly)
+    check-interval-ms: 30000    # check every 30 seconds
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: always
+
+logging:
+  level:
+    com.coursework.paymentgateway: DEBUG
+    org.springframework.web: INFO

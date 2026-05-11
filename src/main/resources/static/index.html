@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <title>Payment Gateway</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css"/>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css"/>
+  <link rel="stylesheet" href="/css/style.css"/>
+</head>
+<body>
+
+<!-- Navbar -->
+<nav class="pg-nav">
+  <span class="brand">💳 Payment <span>Gateway</span></span>
+  <span class="version">coursework demo</span>
+</nav>
+
+<!-- Tab navigation -->
+<div class="pg-tabs">
+  <ul class="nav" id="mainTabs">
+    <li class="nav-item">
+      <a class="nav-link active" href="#" data-tab="merchant">
+        <i class="bi bi-shop me-1"></i>Мерчант
+      </a>
+    </li>
+    <li class="nav-item">
+      <a class="nav-link" href="#" data-tab="provider">
+        <i class="bi bi-bank me-1"></i>Провайдер
+      </a>
+    </li>
+    <li class="nav-item">
+      <a class="nav-link" href="#" data-tab="audit">
+        <i class="bi bi-clock-history me-1"></i>Аудит
+      </a>
+    </li>
+  </ul>
+</div>
+
+<div class="container-fluid px-4 py-3" style="max-width:1200px">
+
+  <!-- ═══════════════ MERCHANT TAB ═══════════════ -->
+  <div id="tab-merchant">
+    <div id="merchantAlert"></div>
+    <div class="row g-3">
+
+      <!-- Left: form -->
+      <div class="col-lg-5">
+        <div class="pg-card">
+          <div class="pg-card-title">Нова операція</div>
+
+          <!-- Deposit / Withdrawal toggle -->
+          <div class="op-toggle mb-3" id="opToggle">
+            <button id="btnDeposit" class="active-deposit" onclick="setOp('deposit')">
+              <i class="bi bi-arrow-down-circle me-1"></i>Депозит
+            </button>
+            <button id="btnWithdrawal" onclick="setOp('withdrawal')">
+              <i class="bi bi-arrow-up-circle me-1"></i>Вивід
+            </button>
+          </div>
+
+          <div class="mb-2">
+            <label class="form-label">Merchant ID</label>
+            <input id="merchantId" class="form-control" value="MERCHANT_001"/>
+            <div class="field-error" id="err-merchantId"></div>
+          </div>
+          <div class="mb-2">
+            <label class="form-label">External ID</label>
+            <div class="input-group">
+              <input id="externalId" class="form-control" placeholder="order_001"/>
+              <button class="btn btn-pg-secondary" onclick="genExternalId()" title="Генерувати">
+                <i class="bi bi-shuffle"></i>
+              </button>
+            </div>
+            <div class="field-error" id="err-externalId"></div>
+          </div>
+          <div class="mb-2">
+            <label class="form-label">Сума (UAH)</label>
+            <input id="amount" type="number" step="0.01" min="0.01" class="form-control" value="1500.00"/>
+            <div id="amountHint" class="form-text"></div>
+            <div class="field-error" id="err-amount"></div>
+          </div>
+          <div class="mb-2">
+            <label class="form-label">Метод оплати</label>
+            <select id="paymentMethodCode" class="form-select" onchange="onMethodChange()">
+              <option value="">Завантаження...</option>
+            </select>
+          </div>
+
+          <!-- Bank (shown for non-mock methods) -->
+          <div id="bankRow" class="mb-2">
+            <label class="form-label">Банк</label>
+            <select id="bankCode" class="form-select">
+              <option value="">— не вказано —</option>
+            </select>
+          </div>
+
+          <!-- Card details (shown for CARD methods) -->
+          <div id="cardDetails">
+            <div class="mb-2">
+              <label class="form-label">Номер картки</label>
+              <input id="cardNumber" class="form-control" placeholder="4111 1111 1111 1111" maxlength="19"/>
+              <div class="field-error" id="err-cardNumber"></div>
+            </div>
+            <div class="row g-2 mb-2">
+              <div class="col-6">
+                <label class="form-label">Термін дії</label>
+                <input id="cardExpiry" class="form-control" placeholder="MM/YY"/>
+                <div class="field-error" id="err-cardExpiry"></div>
+              </div>
+              <div class="col-6">
+                <label class="form-label">CVV</label>
+                <input id="cardCvv" class="form-control" type="password" placeholder="•••" maxlength="4"/>
+                <div class="field-error" id="err-cardCvv"></div>
+              </div>
+            </div>
+            <div class="mb-2">
+              <label class="form-label">Ім'я власника</label>
+              <input id="cardholderName" class="form-control" placeholder="IVAN PETRENKO"/>
+              <div class="field-error" id="err-cardholderName"></div>
+            </div>
+          </div>
+
+          <!-- MockPaymentCase selector (only for mock_scenario method) -->
+          <div id="mockCaseRow" class="mb-3" style="display:none">
+            <label class="form-label text-purple">
+              <i class="bi bi-lightning-charge me-1"></i>Тестовий сценарій
+            </label>
+            <select id="testCase" class="form-select">
+              <option value="">Завантаження...</option>
+            </select>
+            <div id="mockCaseHint" class="form-text mt-1"></div>
+          </div>
+
+          <button class="btn btn-pg-primary w-100" onclick="submitOperation()">
+            <i class="bi bi-send me-1"></i><span id="submitLabel">Відправити депозит</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Right: result + recent transactions -->
+      <div class="col-lg-7">
+
+        <!-- Result -->
+        <div class="pg-card mb-3" id="resultBox">
+          <div class="pg-card-title">Результат</div>
+          <div class="d-flex align-items-center mb-2">
+            <span id="statusPulse"></span>
+            <span id="resultStatus" class="status-badge me-2"></span>
+            <span id="resultType"   class="type-badge"></span>
+          </div>
+          <div class="row g-1 mb-1">
+            <div class="col-4 text-muted" style="font-size:.78rem">Transaction ID</div>
+            <div class="col-8 tx-id-cell" id="resultTxId">—</div>
+          </div>
+          <div class="row g-1 mb-1">
+            <div class="col-4 text-muted" style="font-size:.78rem">Provider TX</div>
+            <div class="col-8 tx-id-cell" id="resultProviderTxId">—</div>
+          </div>
+          <div class="row g-1 mb-1">
+            <div class="col-4 text-muted" style="font-size:.78rem">Сума</div>
+            <div class="col-8 amount-cell" id="resultAmount">—</div>
+          </div>
+          <div class="row g-1" id="resultErrorRow" style="display:none">
+            <div class="col-4 text-muted" style="font-size:.78rem">Помилка</div>
+            <div class="col-8 text-danger" style="font-size:.82rem" id="resultError">—</div>
+          </div>
+        </div>
+
+        <!-- Recent transactions -->
+        <div class="pg-card">
+          <div class="d-flex justify-content-between align-items-center mb-2">
+            <div class="pg-card-title mb-0">Останні транзакції</div>
+            <button class="btn btn-pg-secondary btn-sm" onclick="loadRecentTx()">
+              <i class="bi bi-arrow-clockwise"></i>
+            </button>
+          </div>
+          <div id="recentTxTable">
+            <div class="empty-state">Ще немає транзакцій</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══════════════ PROVIDER TAB ═══════════════ -->
+  <div id="tab-provider" style="display:none">
+    <div id="providerAlert"></div>
+
+    <div class="d-flex align-items-center gap-2 mb-3">
+      <span id="refreshDot" class="refresh-dot"></span>
+      <span style="font-size:.82rem;color:var(--pg-muted)">Автооновлення кожні 3с</span>
+      <button class="btn btn-pg-secondary btn-sm ms-auto" onclick="loadProviderData()">
+        <i class="bi bi-arrow-clockwise me-1"></i>Оновити
+      </button>
+    </div>
+
+    <!-- MANUAL pending -->
+    <div class="pg-card mb-3">
+      <div class="pg-card-title">
+        <i class="bi bi-hourglass-split me-1 text-warning"></i>
+        Очікують ручного колбеку
+        <span id="manualCount" class="ms-1 badge bg-warning text-dark" style="display:none"></span>
+      </div>
+      <div id="manualPendingTable">
+        <div class="empty-state">Немає транзакцій, що очікують</div>
+      </div>
+    </div>
+
+    <!-- Decline modal -->
+    <div class="modal fade" id="declineModal" tabindex="-1">
+      <div class="modal-dialog modal-sm">
+        <div class="modal-content">
+          <div class="modal-header py-2">
+            <h6 class="modal-title">Відхилити транзакцію</h6>
+            <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+          </div>
+          <div class="modal-body">
+            <label class="form-label">Причина відмови</label>
+            <select id="declineErrorCode" class="form-select">
+              <option value="INSUFFICIENT_FUNDS">Недостатньо коштів</option>
+              <option value="CARD_BLOCKED">Картку заблоковано</option>
+              <option value="LIMIT_EXCEEDED">Перевищено ліміт</option>
+              <option value="DECLINED_BY_BANK">Відхилено банком</option>
+              <option value="INVALID_CARD">Невірні дані картки</option>
+            </select>
+          </div>
+          <div class="modal-footer py-2">
+            <button class="btn btn-pg-secondary btn-sm" data-bs-dismiss="modal">Скасувати</button>
+            <button class="btn btn-decline" onclick="confirmDecline()">Відхилити</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- All transactions -->
+    <div class="pg-card">
+      <div class="d-flex align-items-center gap-2 mb-2">
+        <div class="pg-card-title mb-0">Всі транзакції</div>
+        <select id="filterStatus" class="form-select form-select-sm ms-auto" style="width:auto" onchange="loadAllTx()">
+          <option value="">Всі статуси</option>
+          <option value="PENDING">PENDING</option>
+          <option value="PROCESSING">PROCESSING</option>
+          <option value="SUCCESS">SUCCESS</option>
+          <option value="FAILED">FAILED</option>
+        </select>
+      </div>
+      <div id="allTxTable">
+        <div class="empty-state">Завантаження...</div>
+      </div>
+      <div id="allTxPager" class="d-flex justify-content-between align-items-center mt-2" style="font-size:.8rem;display:none!important"></div>
+    </div>
+  </div>
+
+  <!-- ═══════════════ AUDIT TAB ═══════════════ -->
+  <div id="tab-audit" style="display:none">
+    <div id="auditAlert"></div>
+
+    <div class="pg-card mb-3">
+      <div class="pg-card-title">Пошук транзакції</div>
+      <div class="input-group" style="max-width:500px">
+        <input id="auditTxId" class="form-control" placeholder="Transaction UUID" style="font-family:monospace;font-size:.85rem"/>
+        <button class="btn btn-pg-primary" onclick="searchAudit()">
+          <i class="bi bi-search me-1"></i>Знайти
+        </button>
+      </div>
+    </div>
+
+    <div id="auditResult" style="display:none">
+      <!-- Transaction info card -->
+      <div class="pg-card mb-3">
+        <div class="pg-card-title">Інформація про транзакцію</div>
+        <div class="row g-2" id="auditTxInfo"></div>
+      </div>
+
+      <!-- Timeline -->
+      <div class="pg-card">
+        <div class="pg-card-title">
+          <i class="bi bi-clock-history me-1"></i>Журнал подій (Redis)
+        </div>
+        <div class="timeline" id="auditTimeline"></div>
+      </div>
+    </div>
+  </div>
+
+</div><!-- /container -->
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+<script src="/js/app.js"></script>
+</body>
+</html>
