@@ -72,7 +72,7 @@ async function loadBanks() {
 
 async function loadMockCases() {
   try {
-    mockCases = await get('/payment-methods/mock-cases');
+    mockCases = await authGet('/payment-methods/mock-cases');
     const sel = document.getElementById('testCase');
     sel.innerHTML = mockCases.map(c =>
       `<option value="${c.name}" data-timeout="${c.timeout}">${c.label}</option>`
